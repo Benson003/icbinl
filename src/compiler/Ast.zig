@@ -9,13 +9,13 @@ const tokenizer = @import("tokenizer.zig");
 const Token = tokenizer.Token;
 const Tokenizer = tokenizer.Tokenizer;
 const Ast = @This();
-const Parse = @import("Parse.zig");
 const Allocator = std.mem.Allocator;
 const assert = std.debug.assert;
+
 source: [:0]const u8,
 extra_data: []u32,
 tokens: TokenList.Slice,
-nodes: NodeList.Slice,
+node: NodeList.Slice,
 errors: []const Error,
 
 pub const ByteOffset = u32;
@@ -28,14 +28,6 @@ pub const NodeList = std.MultiArrayList(Node);
 pub const ExtraIndex = enum(u32) {
     _,
 };
-
-pub fn deinit(tree: *Ast, gpa: Allocator) void {
-    tree.tokens.deinit(gpa);
-    tree.nodes.deinit(gpa);
-    gpa.free(tree.extra_data);
-    gpa.free(tree.errors);
-    tree.* = undefined;
-}
 
 pub fn tokenTag(tree: *const Ast, token_index: TokenIndex) Token.Tag {
     return tree.tokens.items(.tag)[token_index];
@@ -51,14 +43,6 @@ pub fn nodeTag(tree: *const Ast, node: Node.Index) Node.Tag {
 
 pub fn nodeMainToken(tree: *const Ast, node: Node.Index) TokenIndex {
     return tree.nodes.items(.main_token)[@backingInt(node)];
-}
-
-pub fn firstToken(tree: *const Ast, node: Node.Index) TokenIndex {
-    return tree.nodes.items(.first_token)[@backingInt(node)];
-}
-
-pub fn lastToken(tree: *const Ast, node: Node.Index) TokenIndex {
-    return tree.nodes.items(.last_token)[@backingInt(node)];
 }
 
 pub fn nodeData(tree: *const Ast, node: Node.Index) Node.Data {
@@ -128,33 +112,10 @@ pub fn parse(gpa: Allocator, source: [:0]const u8, recover: bool) Allocator.Erro
 }
 
 pub fn parseTokens(gpa: Allocator, source: [:0]const u8, tokens: Ast.TokenList.Slice, recover: bool) Allocator.Error!Ast {
-    var parser: Parse = .{
-        .gpa = gpa,
-        .source = source,
-        .tokens = tokens,
-        .errors = .empty,
-        .extra_data = .empty,
-        .scratch = .empty,
-        .nodes = .empty,
-        .tok_i = 0,
-        .recover = recover,
-    };
-
-    defer parser.errors.deinit(gpa);
-    defer parser.extra_data.deinit(gpa);
-    defer parser.scratch.deinit(gpa);
-
-    try parser.nodes.ensureTotalCapacity(gpa, tokens.len);
-    try parser.parseRoot();
-    try parser.extra_data.shrinkToLen(gpa);
-    try parser.errors.shrinkToLen(gpa);
-    return .{
-        .source = source,
-        .tokens = tokens,
-        .nodes = parser.nodes.toOwnedSlice(),
-        .extra_data = parser.extra_data.toOwnedSliceAssert(),
-        .errors = parser.errors.toOwnedSliceAssert(),
-    };
+    _ = gpa;
+    _ = source;
+    _ = tokens;
+    _ = recover;
 }
 
 pub const Node = struct {
@@ -410,16 +371,6 @@ pub const Node = struct {
     };
 };
 
-pub fn fullModule(tree: Ast, node: Node.Index) full.Module {
-    const module = tree.nodeData(node).token_and_token;
-    return .{ .mod_token = module[0], .name = module[1] };
-}
-
-pub fn fullRequire(tree: Ast, node: Node.Index) full.Require {
-    const require = tree.nodeData(node).token_and_token;
-    return .{ .req_token = require[0], .name = require[1] };
-}
-
 pub const full = struct {
     pub const Module = struct {
         mod_token: TokenIndex,
@@ -427,14 +378,13 @@ pub const full = struct {
     };
 
     pub const Require = struct {
-        req_token: TokenIndex,
+        mod_token: TokenIndex,
         name: TokenIndex,
     };
 
     pub const TypeDef = struct {
         type: TokenIndex,
         identfier: TokenIndex,
-        visiblity_token: ?TokenIndex,
         distinct: bool,
     };
 
@@ -508,7 +458,6 @@ pub const full = struct {
     };
 
     pub const ContainerDecl = struct {
-        visiblity_token: ?TokenIndex,
         packed_token: ?TokenIndex,
         align_node: Node.OptionalIndex,
         container_tokens: ?[]const TokenIndex,
@@ -529,7 +478,7 @@ pub const full = struct {
         implied: bool,
         pub const Components = struct {
             mut_token: ?TokenIndex,
-            name_token: Node.Index,
+            name_token: TokenIndex,
             type_node: Node.OptionalIndex,
             align_node: Node.OptionalIndex,
             addrspace_node: Node.OptionalIndex,
@@ -637,17 +586,6 @@ pub const full = struct {
     };
 
     pub const PtrSize = enum { one, many, slice };
-
-    pub const AssignDestructure = struct {
-        comptime_token: ?TokenIndex,
-        ast: Components,
-
-        pub const Components = struct {
-            variables: []const Node.Index,
-            equal_token: TokenIndex,
-            value_expr: Node.Index,
-        };
-    };
 };
 
 pub fn renderError(tree: Ast, err: Error, w: *std.Io.Writer) std.Io.Writer.Error!void {
