@@ -24,6 +24,7 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{
         .name = "icbnilc",
+        .use_llvm = true,
         .root_module = exe_mod,
         .version = .{
             .major = 0,

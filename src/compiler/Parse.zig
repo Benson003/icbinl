@@ -25,6 +25,7 @@ nodes: Ast.NodeList,
 extra_data: std.ArrayList(u32),
 scratch: std.ArrayList(Node.Index),
 recover: bool,
+pub const Error = error{ParseError} || Allocator.Error;
 
 fn tokenTag(p: *const Parse, token_index: TokenIndex) Token.Tag {
     return p.tokens.items(.tag)[token_index];
@@ -65,3 +66,117 @@ fn addExtra(p: *Parse, extra: anytype) Allocator.Error!ExtraIndex {
     }
     return result;
 }
+
+fn eatToken(p: *Parse, tag: Token.Tag) ?TokenIndex {
+    return if (p.tokenTag(p.tok_i) == tag) p.nextToken() else null;
+}
+fn eatTokens(p: *Parse, tags: []const Token.Tag) ?TokenIndex {
+    const available_tags = p.tokens.items(.tag)[p.tok_i..];
+    if (!std.mem.startsWith(Token.Tag, available_tags, tags)) return null;
+    const result = p.tok_i;
+    p.tok_i += @intCast(tags.len);
+    return result;
+}
+
+fn expectToken(p: *Parse, tag: Token.Tag) Error!TokenIndex {
+    if (p.tokenTag(p.tok_i) != tag) {
+        return Error.ParseError;
+    }
+    return p.nextToken();
+}
+
+fn nextToken(p: *Parse) TokenIndex {
+    const result = p.tok_i;
+    p.tok_i += 1;
+    return result;
+}
+
+fn assertToken(p: *Parse, tag: Token.Tag) TokenIndex {
+    const token = p.nextToken();
+    assert(p.tokenTag(token) == tag);
+    return token;
+}
+
+fn expectSemicolon(p: *Parse, error_tag: AstError.Tag, recoverable: bool) Error!void {
+    if (p.tokenTag(p.tok_i) == .semicolon) {
+        _ = p.nextToken();
+        return;
+    }
+    _ = error_tag;
+    // try p.warn(error_tag);
+    if (!recoverable or !p.recover) return error.ParseError;
+}
+
+fn addNode(p: *Parse, elem: Ast.Node) Allocator.Error!Node.Index {
+    const result: Node.Index = @fromBackingInt(@intCast(p.nodes.len));
+    try p.nodes.append(p.gpa, elem);
+    return result;
+}
+
+fn setNode(p: *Parse, i: usize, elem: Ast.Node) Node.Index {
+    p.nodes.set(i, elem);
+    return @fromBackingInt(@intCast(i));
+}
+
+fn reserveNode(p: *Parse, tag: Ast.Node.Tag) !usize {
+    try p.nodes.resize(p.gpa, p.nodes.len + 1);
+    p.nodes.items(.tag)[p.nodes.len - 1] = tag;
+    return p.nodes.len - 1;
+}
+
+fn unreserveNode(p: *Parse, node_index: usize) void {
+    if (p.nodes.len == node_index + 1) {
+        p.nodes.resize(p.gpa, p.nodes.len - 1) catch unreachable;
+    } else {
+        // There is zombie node left in the tree, let's make it as inoffensive as possible
+        // (sadly there's no no-op node)
+        p.nodes.items(.tag)[node_index] = .unreachable_literal;
+        p.nodes.items(.main_token)[node_index] = p.tok_i;
+    }
+}
+
+fn listToSpan(p: *Parse, list: []const Node.Index) Allocator.Error!Node.SubRange {
+    try p.extra_data.appendSlice(p.gpa, @ptrCast(list));
+    return .{
+        .start = @fromBackingInt(@intCast(p.extra_data.items.len - list.len)),
+        .end = @fromBackingInt(@intCast(p.extra_data.items.len)),
+    };
+}
+
+const Members = struct {
+    len: usize,
+    /// Must be either `.opt_node_and_opt_node` if `len <= 2` or `.extra_range` otherwise.
+    data: Node.Data,
+    trailing: bool,
+
+    fn toSpan(self: Members, p: *Parse) !Node.SubRange {
+        return switch (self.len) {
+            0 => p.listToSpan(&.{}),
+            1 => p.listToSpan(&.{self.data.opt_node_and_opt_node[0].unwrap().?}),
+            2 => p.listToSpan(&.{ self.data.opt_node_and_opt_node[0].unwrap().?, self.data.opt_node_and_opt_node[1].unwrap().? }),
+            else => self.data.extra_range,
+        };
+    }
+};
+
+pub fn parseRoot(p: *Parse) Allocator.Error!void {
+    p.nodes.appendAssumeCapacity(.{
+        .tag = .root,
+        .main_token = 0,
+        .data = undefined,
+    });
+    const scratch_top = p.scratch.items.len;
+    defer p.scratch.shrinkRetainingCapacity(scratch_top);
+    while (p.eatToken(.comment)) |_| {}
+    const mod = p.assertToken(.keyword_module);
+    const identifier = p.assertToken(.identifier);
+    _ = try p.addNode(.{
+        .tag = .module_decl,
+        .main_token = mod,
+        .data = .{
+            .token_and_token = .{ mod, identifier },
+        },
+    });
+}
+
+pub fn parseTopLevelDecls() void {}

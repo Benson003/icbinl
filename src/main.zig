@@ -13,6 +13,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len < 2) {
         return error.NoArgs;
     }
+    const gpa = init.gpa;
 
     var file = try std.Io.Dir.cwd().openFile(init.io, args[1], .{ .mode = .read_only });
     defer file.close(init.io);
@@ -20,16 +21,16 @@ pub fn main(init: std.process.Init) !void {
     var read_buff: [1024]u8 = undefined;
     var file_reader = file.reader(init.io, &read_buff);
     const reader = &file_reader.interface;
-    var write_buff: [1024]u8 = undefined;
-    var stdout_writer = std.Io.File.stdout().writer(init.io, &write_buff);
+    //var write_buff: [1024]u8 = undefined;
+    //var stdout_writer = std.Io.File.stdout().writer(init.io, &write_buff);
 
-    const data = try reader.allocRemainingAlignedSentinel(allocator, .unlimited, std.mem.Alignment.@"1", 0);
-
-    var t = Tokenizer.init(data);
-
-    while (true) {
-        const token = t.next();
-        try t.dump(&token, &stdout_writer.interface);
-        if (token.tag == .eof) break;
-    }
+    const data = try reader.allocRemainingAlignedSentinel(
+        gpa,
+        .unlimited,
+        std.mem.Alignment.@"1",
+        0,
+    );
+    defer gpa.free(data);
+    var ast = try icbinl.Ast.parse(gpa, data, false);
+    defer ast.deinit(gpa);
 }
