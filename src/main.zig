@@ -5,6 +5,7 @@
 // LICENSE file in the root directory of this source tree.
 const std = @import("std");
 const icbinl = @import("icbnil");
+
 const Tokenizer = icbinl.Tokenizer;
 
 pub fn main(init: std.process.Init) !void {
@@ -22,7 +23,7 @@ pub fn main(init: std.process.Init) !void {
     const reader = &file_reader.interface;
     var write_buff: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(init.io, &write_buff);
-
+    const stdout = &stdout_writer.interface;
     const data = try reader.allocRemainingAlignedSentinel(allocator, .unlimited, std.mem.Alignment.@"1", 0);
 
     var t = Tokenizer.init(data);
@@ -32,4 +33,6 @@ pub fn main(init: std.process.Init) !void {
         try t.dump(&token, &stdout_writer.interface);
         if (token.tag == .eof) break;
     }
+
+    try stdout.flush();
 }
