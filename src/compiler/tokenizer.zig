@@ -47,6 +47,9 @@ pub const Token = struct {
         .{ "allowzero", .keyword_allowzero },
         .{ "opaque", .keyword_opaque },
         .{ "anytype", .keyword_anytype },
+        .{ "rawptr", .keyword_rawptr },
+        .{ "noalias", .keyword_noalias },
+        .{ "threadlocal", .keyword_threadlocal },
     });
 
     pub const Tag = enum {
@@ -82,6 +85,9 @@ pub const Token = struct {
         keyword_opaque,
         keyword_anytype,
         keyword_loop,
+        keyword_rawptr,
+        keyword_noalias,
+        keyword_threadlocal,
 
         semicolon,
         comma,
