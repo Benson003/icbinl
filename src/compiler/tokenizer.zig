@@ -62,7 +62,7 @@ pub const Token = struct {
         keyword_addrspace,
         keyword_inline,
         keyword_noinline,
-        keyword_function,
+        keyword_func,
         keyword_enum,
         keyword_union,
         keyword_struct,
@@ -263,7 +263,7 @@ pub const Token = struct {
         return keywords.get(bytes);
     }
     pub fn isCompilerVar(bytes: []const u8) Tag {
-        return if (bytes.len >= 8 and std.mem.eql(u8, "__icbnl_", bytes[0..8])) .comp_var else .identifier;
+        return if (bytes.len >= 8 and std.mem.eql(u8, "__icbinl_", bytes[0..9])) .comp_var else .identifier;
     }
 };
 

@@ -6,7 +6,7 @@
 const std = @import("std");
 const icbinl = @import("icbnil");
 
-const Tokenizer = icbinl.Tokenizer;
+const Ast = icbinl.Ast;
 
 pub fn main(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
@@ -26,13 +26,9 @@ pub fn main(init: std.process.Init) !void {
     const stdout = &stdout_writer.interface;
     const data = try reader.allocRemainingAlignedSentinel(allocator, .unlimited, std.mem.Alignment.@"1", 0);
 
-    var t = Tokenizer.init(data);
+    var ast = try Ast.parse(init.gpa, data, false);
 
-    while (true) {
-        const token = t.next();
-        try t.dump(&token, &stdout_writer.interface);
-        if (token.tag == .eof) break;
-    }
+    defer ast.deinit(init.gpa);
 
     try stdout.flush();
 }

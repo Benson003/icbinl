@@ -1,11 +1,17 @@
+// Copyright (c) 2026 Onyedika Nwankwo Benson
+// All rights reserved.
+//
+// This source code is licensed under the BSD 3-Clause License found in the
+// LICENSE file in the root directory of this source tree.
 const std = @import("std");
 const assert = std.debug.assert;
 const tokenizer = @import("tokenizer.zig");
 const Token = tokenizer.Token;
 const Tokenizer = tokenizer.Tokenizer;
 const Ast = @This();
-
 const Allocator = std.mem.Allocator;
+
+const Parse = @import("Parse.zig");
 
 source: [:0]const u8,
 nodes: NodeList.Slice,
@@ -440,6 +446,7 @@ pub const Error = struct {
         expected_container_members,
         expected_expr,
         expected_expr_or_assignment,
+        expected_token,
     };
 };
 
@@ -548,7 +555,7 @@ pub fn lastToken(tree: Ast, node: Node.Index) TokenIndex {
             const params = tree.extraData(extra_index, Node.SubRange);
             assert(params.start != params.end);
             end_offset += 1;
-            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(params.end)]));
+            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(params.end) - 1]));
         },
 
         .call,
@@ -569,6 +576,264 @@ pub fn lastToken(tree: Ast, node: Node.Index) TokenIndex {
                 end_offset += 1;
                 n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(cases.end) - 1]));
             }
+        },
+        .container_decl_arg => {
+            const arg, const extra_index = tree.nodeData(n).node_and_extra;
+            const members = tree.extraData(extra_index, Node.SubRange);
+            if (members.end == members.start) {
+                end_offset += 3;
+                n = arg;
+            } else {
+                end_offset += 1;
+                n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(members.end) - 1]));
+            }
+        },
+
+        .array_init,
+        .struct_init,
+        => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const elements = tree.extraData(extra_index, Node.SubRange);
+            assert(elements.start != elements.end);
+            end_offset += 1;
+            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(elements.end) - 1]));
+        },
+        .array_init_comma,
+        .struct_init_comma,
+        .container_decl_arg_trailing,
+        .switch_comma,
+        => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const members = tree.extraData(extra_index, Node.SubRange);
+            assert(members.start != members.end);
+            end_offset += 2;
+            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(members.end) - 1]));
+        },
+        .array_init_dot,
+        .struct_init_dot,
+        .block,
+        .container_decl,
+        .builtin_call,
+        => {
+            const range = tree.nodeData(n).extra_range;
+            assert(range.start != range.end);
+            end_offset += 1;
+            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(range.end) - 1]));
+        },
+
+        .array_init_dot_comma,
+        .struct_init_dot_comma,
+        .block_semicolon,
+        .container_decl_trailing,
+        .builtin_call_comma,
+        => {
+            const range = tree.nodeData(n).extra_range;
+            assert(range.start != range.end);
+            end_offset += 2;
+            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(range.end) - 1]));
+        },
+
+        .call_one,
+        => {
+            _, const first_param = tree.nodeData(n).node_and_opt_node;
+            end_offset += 1;
+            n = first_param.unwrap() orelse {
+                return tree.nodeMainToken(n) + end_offset;
+            };
+        },
+
+        .array_init_dot_two,
+        .block_two,
+        .builtin_call_two,
+        .container_decl_two,
+        => {
+            const opt_lhs, const opt_rhs = tree.nodeData(n).opt_node_and_opt_node;
+            if (opt_rhs.unwrap()) |rhs| {
+                end_offset += 1;
+                n = rhs;
+            } else if (opt_lhs.unwrap()) |lhs| {
+                end_offset += 1;
+                n = lhs;
+            } else {
+                switch (tree.nodeTag(n)) {
+                    .array_init_dot_two,
+                    .block_two,
+                    .struct_init_dot_two,
+                    => end_offset += 1,
+                    .builtin_call_two => end_offset += 2,
+                    .container_decl_two => {
+                        var i: u32 = 2;
+                        while (tree.tokenTag(tree.nodeMainToken(n) + i) == .container_doc_comment) i += 1;
+                        end_offset += 1;
+                    },
+                    else => unreachable,
+                }
+                return tree.nodeMainToken(n) + end_offset;
+            }
+        },
+        .array_init_dot_two_comma,
+        .builtin_call_two_comma,
+        .block_two_semicolon,
+        .struct_init_dot_two_comma,
+        .container_decl_two_traling,
+        => {
+            const opt_lhs, const opt_rhs = tree.nodeData(n).opt_node_and_opt_node;
+            end_offset += 2;
+            if (opt_rhs.unwrap()) |rhs| {
+                n = rhs;
+            } else if (opt_lhs.unwrap()) |lhs| {
+                n = lhs;
+            } else {
+                unreachable;
+            }
+        },
+
+        .simple_var_decl => {
+            const type_node, const init_node = tree.nodeData(n).opt_node_and_opt_node;
+            if (init_node.unwrap()) |rhs| {
+                n = rhs;
+            } else if (type_node.unwrap()) |lhs| {
+                n = lhs;
+            } else {
+                end_offset += 1;
+                return tree.nodeMainToken(n) + end_offset;
+            }
+        },
+        .align_var_decl => {
+            const align_node, const init_node = tree.nodeData(n).node_and_opt_node;
+            if (init_node.unwrap()) |rhs| {
+                n = rhs;
+            } else {
+                end_offset += 1;
+                n = align_node;
+            }
+        },
+        .global_var_decl => {
+            const extra_index, const init_node = tree.nodeData(n).extra_and_opt_node;
+            if (init_node.unwrap()) |rhs| {
+                n = rhs;
+            } else {
+                const extra = tree.extraData(extra_index, Node.GlobalVarDecl);
+                if (extra.section_node.unwrap()) |section_node| {
+                    end_offset += 1;
+                    n = section_node;
+                } else if (extra.addrspace_node.unwrap()) |addrspace_node| {
+                    end_offset += 1;
+                    n = addrspace_node;
+                } else if (extra.align_node.unwrap()) |align_node| {
+                    end_offset += 1;
+                    n = align_node;
+                } else if (extra.type_node.unwrap()) |type_node| {
+                    n = type_node;
+                } else {
+                    end_offset += 1;
+                    return tree.nodeMainToken(n) + end_offset;
+                }
+            }
+        },
+
+        .local_var_decl => {
+            const extra_index, const init_node = tree.nodeData(n).extra_and_opt_node;
+            if (init_node.unwrap()) |rhs| {
+                n = rhs;
+            } else {
+                const extra = tree.extraData(extra_index, Node.LocalVarDecl);
+                end_offset += 1;
+                n = extra.align_node;
+            }
+        },
+
+        .container_field_init => {
+            const type_expr, const value_expr = tree.nodeData(n).node_and_opt_node;
+            n = value_expr.unwrap() orelse type_expr;
+        },
+
+        .array_access,
+        .array_init_one,
+        .container_field_align,
+        => {
+            _, const rhs = tree.nodeData(n).node_and_node;
+            end_offset += 1;
+            n = rhs;
+        },
+
+        .container_field => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.ContainerField);
+            n = extra.value_expr;
+        },
+        .struct_init_one => {
+            _, const first_field = tree.nodeData(n).node_and_opt_node;
+            end_offset += 1;
+            n = first_field.unwrap() orelse {
+                return tree.nodeMainToken(n) + end_offset;
+            };
+        },
+
+        .slice_open => {
+            _, const start_node = tree.nodeData(n).node_and_node;
+            end_offset += 2; // ellipsis2 + rbracket, or comma + rparen
+            n = start_node;
+        },
+        .array_init_one_comma => {
+            _, const first_element = tree.nodeData(n).node_and_node;
+            end_offset += 2; // comma + rbrace
+            n = first_element;
+        },
+        .call_one_comma,
+        .struct_init_one_comma,
+        => {
+            _, const first_field = tree.nodeData(n).node_and_opt_node;
+            end_offset += 2; // ellipsis2 + rbracket, or comma + rparen
+            n = first_field.unwrap().?;
+        },
+        .slice => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.Slice);
+            end_offset += 1; // rbracket
+            n = extra.end;
+        },
+        .slice_sentinel => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.SliceSentinel);
+            end_offset += 1; // rbracket
+            n = extra.sentinel;
+        },
+
+        .@"continue", .@"break" => {
+            const opt_label, const opt_rhs = tree.nodeData(n).opt_token_and_opt_node;
+            if (opt_rhs.unwrap()) |rhs| {
+                n = rhs;
+            } else if (opt_label.unwrap()) |lhs| {
+                return lhs + end_offset;
+            } else {
+                return tree.nodeMainToken(n) + end_offset;
+            }
+        },
+        .while_cont => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.WhileCont);
+            n = extra.then_expr;
+        },
+        .@"while" => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.While);
+            n = extra.else_expr;
+        },
+        .@"if" => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.If);
+            n = extra.else_expr;
+        },
+        .@"for" => {
+            const extra_index, const extra = tree.nodeData(n).@"for";
+            const index = @backingInt(extra_index) + extra.inputs + @intFromBool(extra.has_else);
+            n = @fromBackingInt(@intCast(tree.extra_data[index]));
+        },
+        .array_type_sentinel => {
+            _, const extra_index = tree.nodeData(n).node_and_extra;
+            const extra = tree.extraData(extra_index, Node.ArrayTypeSentinel);
+            n = extra.elem_type;
         },
     };
 }
@@ -613,7 +878,7 @@ pub fn firstToken(tree: Ast, node: Node.Index) TokenIndex {
             const params = tree.extraData(extra_index, Node.SubRange);
             assert(params.start != params.end);
             end_offset += 1;
-            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(params.start)]));
+            n = @fromBackingInt(@intCast(tree.extra_data[@backingInt(params.start) + 1]));
         },
 
         .array_init_dot,
@@ -1117,3 +1382,91 @@ pub const full = struct {
         };
     };
 };
+
+pub fn fullSwitchCase(tree: Ast, node: Node.Index) ?full.SwitchCase {
+    return switch (tree.nodeTag(node)) {
+        .switch_case_one, .switch_case_inline_one => tree.switchCaseOne(node),
+        .switch_case, .switch_case_inline => tree.switchCase(node),
+        else => null,
+    };
+}
+
+pub fn switchCaseOne(tree: Ast, node: Node.Index) full.SwitchCase {
+    const first_value, const target_expr = tree.nodeData(node).opt_node_and_node;
+    return tree.fullSwitchCaseComponents(.{
+        .values = if (first_value == .none)
+            &.{}
+        else
+            // Ensure that the returned slice points into the existing memory of the Ast
+            (@as(*const Node.Index, @ptrCast(&tree.nodes.items(.data)[@backingInt(node)].opt_node_and_node[0])))[0..1],
+        .arrow_token = tree.nodeMainToken(node),
+        .target_expr = target_expr,
+    }, node);
+}
+
+pub fn switchCase(tree: Ast, node: Node.Index) full.SwitchCase {
+    const extra_index, const target_expr = tree.nodeData(node).extra_and_node;
+    const values = tree.extraDataSlice(tree.extraData(extra_index, Node.SubRange), Node.Index);
+    return tree.fullSwitchCaseComponents(.{
+        .values = values,
+        .arrow_token = tree.nodeMainToken(node),
+        .target_expr = target_expr,
+    }, node);
+}
+
+pub fn parse(gpa: Allocator, source: [:0]const u8, recover: bool) Allocator.Error!Ast {
+    var tokens = Ast.TokenList{};
+    defer tokens.deinit(gpa);
+
+    try tokens.ensureTotalCapacity(gpa, source.len);
+    var tokz = Tokenizer.init(source);
+    while (true) {
+        const token = tokz.next();
+        try tokens.append(gpa, .{
+            .tag = token.tag,
+            .start = @intCast(token.loc.start),
+        });
+        if (token.tag == .eof) break;
+    }
+    var token_slice = tokens.toOwnedSlice();
+    errdefer token_slice.deinit(gpa);
+    return parseTokens(gpa, source, token_slice, recover);
+}
+
+fn parseTokens(
+    gpa: Allocator,
+    source: [:0]const u8,
+    token_slice: Ast.TokenList.Slice,
+    recover: bool,
+) Allocator.Error!Ast {
+    var parser: Parse = .{
+        .source = source,
+        .gpa = gpa,
+        .tokens = token_slice,
+        .errors = .empty,
+        .extra_data = .empty,
+        .nodes = .empty,
+        .scratch = .empty,
+        .tok_i = 0,
+        .recover = recover,
+    };
+    defer parser.errors.deinit(gpa);
+    defer parser.nodes.deinit(gpa);
+    defer parser.extra_data.deinit(gpa);
+    defer parser.scratch.deinit(gpa);
+
+    try parser.nodes.ensureTotalCapacity(gpa, token_slice.len);
+
+    try parser.parseRoot();
+
+    try parser.extra_data.shrinkToLen(gpa);
+    try parser.errors.shrinkToLen(gpa);
+
+    return .{
+        .source = source,
+        .tokens = token_slice,
+        .nodes = parser.nodes.toOwnedSlice(),
+        .extra_data = parser.extra_data.toOwnedSliceAssert(),
+        .errors = parser.errors.toOwnedSliceAssert(),
+    };
+}
