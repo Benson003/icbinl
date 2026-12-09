@@ -26,7 +26,10 @@ pub fn main(init: std.process.Init) !void {
     const stdout = &stdout_writer.interface;
     const data = try reader.allocRemainingAlignedSentinel(allocator, .unlimited, std.mem.Alignment.@"1", 0);
 
-    var ast = try Ast.parse(init.gpa, data, false);
+    var ast = try Ast.parse(init.gpa, data, .{
+        .mode = .icbinl,
+        .recover = false,
+    });
 
     defer ast.deinit(init.gpa);
 

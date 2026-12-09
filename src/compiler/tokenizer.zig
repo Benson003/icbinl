@@ -28,17 +28,15 @@ pub const Token = struct {
         .{ "enum", .keyword_enum },
         .{ "union", .keyword_union },
         .{ "struct", .keyword_struct },
-        .{ "error", .keyword_error },
         .{ "if", .keyword_if },
         .{ "else", .keyword_else },
         .{ "switch", .keyword_switch },
         .{ "for", .keyword_for },
         .{ "while", .keyword_while },
-        .{ "loop", .keyword_loop },
         .{ "defer", .keyword_defer },
         .{ "continue", .keyword_continue },
         .{ "comptime", .keyword_comptime },
-        .{ "aligned", .keyword_aligned },
+        .{ "align", .keyword_align },
         .{ "packed", .keyword_packed },
         .{ "unreachable", .keyword_unreachable },
         .{ "test", .keyword_test },
@@ -47,9 +45,9 @@ pub const Token = struct {
         .{ "allowzero", .keyword_allowzero },
         .{ "opaque", .keyword_opaque },
         .{ "anytype", .keyword_anytype },
-        .{ "rawptr", .keyword_rawptr },
         .{ "noalias", .keyword_noalias },
         .{ "threadlocal", .keyword_threadlocal },
+        .{ "callconv", .keyword_callconv },
     });
 
     pub const Tag = enum {
@@ -66,7 +64,6 @@ pub const Token = struct {
         keyword_enum,
         keyword_union,
         keyword_struct,
-        keyword_error,
         keyword_if,
         keyword_else,
         keyword_switch,
@@ -75,7 +72,7 @@ pub const Token = struct {
         keyword_defer,
         keyword_continue,
         keyword_comptime,
-        keyword_aligned,
+        keyword_align,
         keyword_packed,
         keyword_unreachable,
         keyword_test,
@@ -84,10 +81,9 @@ pub const Token = struct {
         keyword_allowzero,
         keyword_opaque,
         keyword_anytype,
-        keyword_loop,
-        keyword_rawptr,
         keyword_noalias,
         keyword_threadlocal,
+        keyword_callconv,
 
         semicolon,
         comma,
@@ -140,8 +136,6 @@ pub const Token = struct {
         multi_line_string_literal,
         number_literal,
         identifier,
-        doc_comment,
-        container_doc_comment,
 
         invalid,
         comp_var,
@@ -159,8 +153,7 @@ pub const Token = struct {
                 .identifier,
                 .builtin,
                 .comp_var,
-                .doc_comment,
-                .container_doc_comment,
+                .comment,
                 .eof,
                 => null,
 
@@ -253,7 +246,7 @@ pub const Token = struct {
                 .identifier => "an identifier",
                 .builtin => "a builtin function",
                 .comp_var => "a compiler variable",
-                .container_doc_comment, .doc_comment => "a document comment",
+                .comment => "a comment",
                 .eof => "EOF",
                 else => unreachable,
             };
@@ -575,7 +568,10 @@ pub const Tokenizer = struct {
                         result.tag = .slash_equal;
                         self.index += 1;
                     },
-                    '/' => continue :state .comment,
+                    '/' => {
+                        result.tag = .comment;
+                        continue :state .comment;
+                    },
                     else => result.tag = .slash,
                 }
             },
@@ -584,15 +580,16 @@ pub const Tokenizer = struct {
                 switch (self.buffer[self.index]) {
                     0 => {
                         if (self.index == self.buffer.len) {
-                            result.tag = .comment;
+                            result.tag = .invalid;
                         } else {
                             continue :state .invalid;
                         }
                     },
-                    '\n', '\r' => {
-                        result.tag = .comment;
-                        self.index += 1;
+                    '\n' => {},
+                    '\r' => if (self.buffer[self.index + 1] != '\n') {
+                        continue :state .invalid;
                     },
+                    0x01...0x09, 0x0b...0x0c, 0x0e...0x1f, 0x7f => continue :state .invalid,
                     else => continue :state .comment,
                 }
             },
