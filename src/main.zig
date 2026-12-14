@@ -5,7 +5,8 @@
 // LICENSE file in the root directory of this source tree.
 const std = @import("std");
 const icbinl = @import("icbnil");
-const Tokenizer = icbinl.Tokenizer;
+
+const Ast = icbinl.Ast;
 
 pub fn main(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
@@ -22,14 +23,15 @@ pub fn main(init: std.process.Init) !void {
     const reader = &file_reader.interface;
     var write_buff: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(init.io, &write_buff);
-
+    const stdout = &stdout_writer.interface;
     const data = try reader.allocRemainingAlignedSentinel(allocator, .unlimited, std.mem.Alignment.@"1", 0);
 
-    var t = Tokenizer.init(data);
+    var ast = try Ast.parse(init.gpa, data, .{
+        .mode = .icbinl,
+        .recover = false,
+    });
 
-    while (true) {
-        const token = t.next();
-        try t.dump(&token, &stdout_writer.interface);
-        if (token.tag == .eof) break;
-    }
+    defer ast.deinit(init.gpa);
+
+    try stdout.flush();
 }
