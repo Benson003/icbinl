@@ -10,8 +10,9 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
-        "src/main.zig",
-        "src/icbinl.zig",
+        "src",
+        "doc",
+        "examples",
     },
     .fingerprint = 0x29f856d121429e88,
 }
